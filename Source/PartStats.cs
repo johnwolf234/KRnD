@@ -44,6 +44,20 @@ namespace KRnD
         //public double antPower = 0; // WIP
         public float harvester = 0;
         public double radiatorEfficiency = 0;
+        // NFP variable engines (Near Future Propulsion): VASIMR engines carry a VariableISPEngine
+        // module, PIT engines a VariablePowerEngine module. Both keep their own source-of-truth
+        // curves and rebuild the engine's derived fields (atmosphereCurve, maxThrust, maxFuelFlow)
+        // from them on every slider change, mode switch and load, so KRnD's upgrades have to be
+        // applied to those curves as well, or NFP silently reverts them.
+        public bool hasVariableEngine = false;
+        public string variableEngineModule = null;
+        // VariableISPEngine: per-mode IspThrustCurve (x = vacuum ISP, y = thrust). The baseline for
+        // the module's savedFloatCurves is atmosphereCurves above (NFP captures the very same
+        // atmosphereCurve objects at OnStart).
+        public List<FloatCurve> varIspModeCurves = null;
+        // VariablePowerEngine:
+        public FloatCurve varPowerIspCurve = null;
+        public float varPowerConstantThrust = 0;
 
 
         public PartStats(Part part)
@@ -117,6 +131,37 @@ namespace KRnD
 
                 }
                 this.atmosphereCurves.Add(atmosphereCurve);
+            }
+
+            // NFP variable engines: snapshot the source curves KRnD has to upgrade alongside the
+            // engine's derived fields (see hasVariableEngine above):
+            PartModule variableEngineModule = KRnD.getVariableEngineModule(part);
+            if (variableEngineModule != null)
+            {
+                this.hasVariableEngine = true;
+                this.variableEngineModule = variableEngineModule.moduleName;
+
+                if (variableEngineModule.moduleName == "VariableISPEngine")
+                {
+                    // engineModes is a private VariableEngineMode[]; each mode exposes a public IspThrustCurve:
+                    Array modes = KRnD.getPrivateFieldValue(variableEngineModule, "engineModes") as Array;
+                    if (modes != null)
+                    {
+                        this.varIspModeCurves = new List<FloatCurve>();
+                        for (int im = 0; im < modes.Length; im++)
+                        {
+                            FloatCurve curve = KRnD.getPublicFieldValue(modes.GetValue(im), "IspThrustCurve") as FloatCurve;
+                            this.varIspModeCurves.Add(curve != null ? KRnD.copyFloatCurve(curve) : null);
+                        }
+                    }
+                }
+                else if (variableEngineModule.moduleName == "VariablePowerEngine")
+                {
+                    FloatCurve ispCurve = KRnD.getPublicFieldValue(variableEngineModule, "IspCurve") as FloatCurve;
+                    if (ispCurve != null) this.varPowerIspCurve = KRnD.copyFloatCurve(ispCurve);
+                    object constantThrust = KRnD.getPublicFieldValue(variableEngineModule, "ConstantThrust");
+                    if (constantThrust != null) this.varPowerConstantThrust = Convert.ToSingle(constantThrust);
+                }
             }
 
             ModuleReactionWheel reactionWheel = KRnD.getReactionWheelModule(part);

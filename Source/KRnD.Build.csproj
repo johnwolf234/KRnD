@@ -1,0 +1,56 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- SDK-style build for KRnD, usable outside Visual Studio:
+       dotnet build Source/KRnd.Build.csproj -c Release
+       Override the reference locations with -p:KSPRefs=... and -p:DepRefs=...
+       (e.g. KSPRefs pointing at a KSP Retooled install's KSP_x64_Data/Managed
+       to verify the 1.13 build). -->
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>KRnD</AssemblyName>
+    <RootNamespace>KRnD</RootNamespace>
+    <LangVersion>9</LangVersion>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <KSPRefs Condition=" '$(KSPRefs)' == '' ">D:\SteamLibrary\steamapps\common\Kerbal Space Program\KSP_x64_Data\Managed</KSPRefs>
+    <DepRefs Condition=" '$(DepRefs)' == '' ">C:\Users\CaveC\.hermes\cache\scratch\ksp\deps</DepRefs>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="AssemblyVersion.cs" />
+    <Compile Include="InstallChecker.cs" />
+    <Compile Include="KRnD.cs" />
+    <Compile Include="KRnDModule.cs" />
+    <Compile Include="KRnDGUI.cs" />
+    <Compile Include="KRnDUpgrade.cs" />
+    <Compile Include="KRnDVariant.cs" />
+    <Compile Include="Log.cs" />
+    <Compile Include="PartStats.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="ToolbarRegistration.cs" />
+    <Compile Include="UpdatePartInfo.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="$(KSPRefs)\Assembly*.dll">
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="$(KSPRefs)\UnityEngine*.dll">
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="$(DepRefs)\ctb\GameData\000_ClickThroughBlocker\Plugins\ClickThroughBlocker.dll">
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="$(DepRefs)\tc\GameData\001_ToolbarControl\Plugins\ToolbarControl.dll">
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="$(DepRefs)\stl\GameData\SpaceTuxLibrary\Plugins\KSP_Log.dll">
+      <Private>false</Private>
+    </Reference>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3">
+      <PrivateAssets>All</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+</Project>

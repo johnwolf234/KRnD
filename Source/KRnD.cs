@@ -61,6 +61,70 @@ namespace KRnD
             return false;
         }
 
+        // NFP variable engine modules (Near Future Propulsion): VASIMR engines carry VariableISPEngine,
+        // PIT engines VariablePowerEngine. Detected by name so no assembly reference is needed:
+        public static PartModule getVariableEngineModule(Part part)
+        {
+            for (int i = 0; i < part.Modules.Count; i++)
+            {
+                PartModule partModule = part.Modules[i];
+                if (partModule.moduleName == "VariableISPEngine" || partModule.moduleName == "VariablePowerEngine") return partModule;
+            }
+            return null;
+        }
+
+        // Reads a field value (public or private) of an object by name:
+        public static object getPrivateFieldValue(object obj, String fieldName)
+        {
+            FieldInfo info = obj.GetType().GetField(fieldName, BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+            if (info == null) return null;
+            return info.GetValue(obj);
+        }
+
+        // Reads a public field value of an object by name:
+        public static object getPublicFieldValue(object obj, String fieldName)
+        {
+            FieldInfo info = obj.GetType().GetField(fieldName, BindingFlags.Public | BindingFlags.Instance);
+            if (info == null) return null;
+            return info.GetValue(obj);
+        }
+
+        // Writes a public field value of an object by name:
+        public static void setPublicFieldValue(object obj, String fieldName, object value)
+        {
+            FieldInfo info = obj.GetType().GetField(fieldName, BindingFlags.Public | BindingFlags.Instance);
+            if (info != null) info.SetValue(obj, value);
+        }
+
+        // Invokes a public method by name, swallowing errors (e.g. on part prefabs the NFP module
+        // is not started yet and its rebuild methods would fail on null internals):
+        public static void invokePublicMethod(object obj, String methodName, object[] args)
+        {
+            try
+            {
+                MethodInfo method = obj.GetType().GetMethod(methodName, BindingFlags.Public | BindingFlags.Instance);
+                if (method != null) method.Invoke(obj, args);
+            }
+            catch (Exception e)
+            {
+                Log.Error("KRnD: could not invoke " + methodName + " on " + obj.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        // Deep-copies a FloatCurve (the keyframes are value types, but the curve object itself is shared):
+        public static FloatCurve copyFloatCurve(FloatCurve source)
+        {
+            FloatCurve copy = new FloatCurve();
+            if (source == null) return copy;
+            for (int i = 0; i < source.Curve.length; i++)
+            {
+                Keyframe frame = source.Curve[i];
+                try { copy.Add(frame.time, frame.value); }
+                catch (Exception ex) { Log.Error("Duplicate time found when copying curve: " + ex.Message); }
+            }
+            return copy;
+        }
+
         public static KRnDModule getKRnDModule(Part part)
         {
             // If this is a blacklisted part, don't touch it, even if it should have an RnD-Module. We do it like
@@ -678,6 +742,13 @@ namespace KRnD
                     rndModule.ispAtm_upgrades = 0;
                 }
 
+                // NFP variable engines: also upgrade the source curves of VariableISPEngine/
+                // VariablePowerEngine modules, or NFP's rebuilds revert the upgrades above:
+                if (originalStats.hasVariableEngine && engineModules != null)
+                {
+                    applyVariableEngineUpgrades(part, originalStats, rndModule, upgradesToApply);
+                }
+
                 // Torque:
                 ModuleReactionWheel reactionWheel = KRnD.getReactionWheelModule(part);
                 if (reactionWheel)
@@ -885,6 +956,116 @@ namespace KRnD
             {
                 Debug.LogError("[KRnD] updatePart(" + part.name.ToString() + "): " + e.ToString());
             }
+        }
+
+        // Applies KRnD's ISP and fuel-flow upgrades to NFP's variable engine modules (VASIMR:
+        // VariableISPEngine, PIT: VariablePowerEngine). Those modules rebuild the engine's derived
+        // fields (atmosphereCurve, maxThrust, maxFuelFlow) from their own source curves on every
+        // slider change, mode switch and load, so upgrading only the derived fields (as done above)
+        // reverts as soon as the player touches the slider. Upgrading the source curves instead makes
+        // every rebuild produce upgraded values. All scaling is done from the PartStats baseline, so
+        // re-applying is idempotent across save/load.
+        public static void applyVariableEngineUpgrades(Part part, PartStats originalStats, KRnDModule rndModule, KRnDUpgrade upgradesToApply)
+        {
+            PartModule varModule = getVariableEngineModule(part);
+            if (varModule == null) return;
+
+            float factorVac = 1 + calculateImprovementFactor(rndModule.ispVac_improvement, rndModule.ispVac_improvementScale, upgradesToApply.ispVac);
+            float factorAtm = 1 + calculateImprovementFactor(rndModule.ispAtm_improvement, rndModule.ispAtm_improvementScale, upgradesToApply.ispAtm);
+            float factorFlow = 1 + calculateImprovementFactor(rndModule.fuelFlow_improvement, rndModule.fuelFlow_improvementScale, upgradesToApply.fuelFlow);
+
+            if (varModule.moduleName == "VariableISPEngine")
+            {
+                Array modes = getPrivateFieldValue(varModule, "engineModes") as Array;
+                List<FloatCurve> savedCurves = getPrivateFieldValue(varModule, "savedFloatCurves") as List<FloatCurve>;
+                bool fullyStarted = modes != null && savedCurves != null && modes.Length > 0
+                    && savedCurves.Count == modes.Length
+                    && originalStats.varIspModeCurves != null && originalStats.varIspModeCurves.Count == modes.Length;
+
+                if (!fullyStarted)
+                {
+                    // On part prefabs the module has not been started yet (savedFloatCurves is only
+                    // filled at OnStart). Upgrade the mode curves anyway; NFP will capture the (by
+                    // the block above already upgraded) atmosphereCurve when the part is instantiated.
+                    if (modes != null && originalStats.varIspModeCurves != null && originalStats.varIspModeCurves.Count == modes.Length)
+                    {
+                        for (int i = 0; i < modes.Length; i++)
+                        {
+                            object mode = modes.GetValue(i);
+                            setPublicFieldValue(mode, "IspThrustCurve", scaleModeCurve(originalStats.varIspModeCurves[i], factorVac, factorFlow));
+                            updateModeRanges(mode);
+                        }
+                    }
+                    return;
+                }
+
+                for (int i = 0; i < modes.Length; i++)
+                {
+                    object mode = modes.GetValue(i);
+                    setPublicFieldValue(mode, "IspThrustCurve", scaleModeCurve(originalStats.varIspModeCurves[i], factorVac, factorFlow));
+                    updateModeRanges(mode);
+
+                    // The module's saved atmosphere curve: same per-pressure vac/atm scaling as above.
+                    FloatCurve baseSaved = originalStats.atmosphereCurves[i];
+                    FloatCurve newSaved = new FloatCurve();
+                    for (int v = 0; v < baseSaved.Curve.length; v++)
+                    {
+                        Keyframe frame = baseSaved.Curve[v];
+                        float pressure = frame.time;
+                        float factorAtThisPressure = pressure == 0 ? factorVac : (pressure >= 1 ? factorAtm : (1 - pressure) * factorVac + pressure * factorAtm);
+                        newSaved.Add(pressure, frame.value * factorAtThisPressure);
+                    }
+                    savedCurves[i] = newSaved;
+                }
+
+                // Rebuild the engine's derived fields from the upgraded source data:
+                object setting = getPublicFieldValue(varModule, "CurThrustSetting");
+                invokePublicMethod(varModule, "ChangeIspAndThrust", new object[] { Convert.ToSingle(setting) / 100f });
+            }
+            else if (varModule.moduleName == "VariablePowerEngine")
+            {
+                // IspCurve maps the power setting to (vacuum) ISP; ConstantThrust drives the fuel flow.
+                // Note: PIT's atmospheric curve keys are hardcoded by NFP (100s at 1 atm, 5s at 4),
+                // so ispAtm upgrades only last until the next slider move (see NFP issue #146).
+                FloatCurve baseIsp = originalStats.varPowerIspCurve;
+                if (baseIsp == null) return;
+                FloatCurve newIsp = new FloatCurve();
+                for (int v = 0; v < baseIsp.Curve.length; v++)
+                {
+                    Keyframe frame = baseIsp.Curve[v];
+                    newIsp.Add(frame.time, frame.value * factorVac);
+                }
+                setPublicFieldValue(varModule, "IspCurve", newIsp);
+                setPublicFieldValue(varModule, "ConstantThrust", originalStats.varPowerConstantThrust * factorFlow);
+
+                object setting = getPublicFieldValue(varModule, "CurPowerSetting");
+                invokePublicMethod(varModule, "ChangeIspAndPower", new object[] { Convert.ToSingle(setting) / 100f });
+            }
+        }
+
+        // Scales a VariableISPEngine mode curve: x-keys are vacuum ISP (ISP upgrades scale them),
+        // y-keys are thrust (fuel-flow upgrades raise thrust at a given slider position).
+        static FloatCurve scaleModeCurve(FloatCurve baseCurve, float factorVac, float factorFlow)
+        {
+            FloatCurve scaled = new FloatCurve();
+            if (baseCurve == null) return scaled;
+            for (int v = 0; v < baseCurve.Curve.length; v++)
+            {
+                Keyframe frame = baseCurve.Curve[v];
+                scaled.Add(frame.time * factorVac, frame.value * factorFlow);
+            }
+            return scaled;
+        }
+
+        // Keeps a VariableEngineMode's derived ispRange/thrustRange in sync with its scaled curve
+        // (GetIsp/GetThrust and the part info read them):
+        static void updateModeRanges(object mode)
+        {
+            FloatCurve curve = getPublicFieldValue(mode, "IspThrustCurve") as FloatCurve;
+            if (curve == null) return;
+            Vector2 ispRange = new Vector2(curve.minTime, curve.maxTime);
+            setPublicFieldValue(mode, "ispRange", ispRange);
+            setPublicFieldValue(mode, "thrustRange", new Vector3(curve.Evaluate(ispRange.x), curve.Evaluate(ispRange.y), 0f));
         }
 
         // Updates all parts of the given vessel according to their RnD-Moudle settings (should be executed

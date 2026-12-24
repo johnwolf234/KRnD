@@ -1,5 +1,12 @@
 Changelog
 
+1.16.0.15
+	Near Future Propulsion compatibility: ISP and fuel-flow upgrades are now also
+	applied to the source curves of NFP's VariableISPEngine (VASIMR) and
+	VariablePowerEngine (PIT) modules, so they survive slider changes, mode
+	switches and loads instead of being reverted by NFP's rebuilds.
+	Declared compatibility up to KSP 1.13 (KSP Retooled) in the version file.
+
 1.16.0.14
 	Changed rounding for radiatorEfficiency, batteryCharge, newCapacity to allow 2 decimal digits
 
